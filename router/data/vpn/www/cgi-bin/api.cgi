@@ -61,7 +61,7 @@ auth)
   u=$(urldec "$(param "$BODY" user)"); pw=$(urldec "$(param "$BODY" pass)")
   hdr_json
   if [ -z "$u" ] || [ -z "$pw" ]; then echo '{"ok":false,"msg":"Username and password are required"}'; exit 0; fi
-  ( umask 077; { echo "$u"; echo "$pw"; } > $VPN/auth.txt.tmp ) && mv $VPN/auth.txt.tmp $VPN/auth.txt && chmod 600 $VPN/auth.txt
+  ( umask 077; { echo "$u"; echo "$pw"; } > $VPN/auth.txt.tmp ) && cat $VPN/auth.txt.tmp > $VPN/auth.txt && rm -f $VPN/auth.txt.tmp && chmod 600 $VPN/auth.txt
   echo '{"ok":true,"msg":"Credentials saved"}'
   ;;
 upload)
@@ -152,7 +152,7 @@ uplink)
       fi
       echo '    key_mgmt=WPA-PSK'
       echo '}'
-    } > $VPN/uplink.conf.tmp && mv $VPN/uplink.conf.tmp $VPN/uplink.conf && chmod 600 $VPN/uplink.conf
+    } > $VPN/uplink.conf.tmp && cat $VPN/uplink.conf.tmp > $VPN/uplink.conf && rm -f $VPN/uplink.conf.tmp && chmod 600 $VPN/uplink.conf
     rm -f /tmp/vpn/ul_ssid /tmp/vpn/ul_pw /tmp/vpn/ul_pskline
     ( sleep 1; $VPN/uplink-wifi.sh restart; [ "$(cat $VPN/enabled 2>/dev/null)" = 1 ] && $VPN/vpn-ctl.sh restart ) >/dev/null 2>&1 &
     echo '{"ok":true,"msg":"Saved (Wi-Fi uplink). The router is connecting to the new network, please wait about a minute."}'
@@ -207,7 +207,7 @@ maint_upload)
       if [ "$n" = "api.cgi" ]; then dst="$VPN/www/cgi-bin/api.cgi"; m=755
       elif [ "$n" = "index.html" ]; then dst="$VPN/www/index.html"; m=644
       else dst="$VPN/$n"; m=755; fi
-      $H echo -n "$BODY" > "$dst.tmp" && mv "$dst.tmp" "$dst" && chmod $m "$dst"
+      $H echo -n "$BODY" > "$dst.tmp" && cat "$dst.tmp" > "$dst" && rm -f "$dst.tmp" && chmod $m "$dst"
       echo '{"ok":true,"msg":"File updated"}'
       ;;
     *) echo '{"ok":false,"msg":"Allowed files: *.sh, api.cgi, index.html"}' ;;

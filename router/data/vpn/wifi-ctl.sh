@@ -35,7 +35,7 @@ set_band() { # $1=prefix $2=ssid $3=pass $4=radio
   if [ -n "$3" ]; then
     l=${#3}
     if [ $l -ge 8 ] && [ $l -le 63 ]; then
-      nvram set ${p}_wpa_psk="$3"; nvram set ${p}_akm=psk2; nvram set ${p}_crypto=aes
+      nvram set ${p}_wpa_psk="$3"; nvram set ${p}_akm=psk2; nvram set ${p}_crypto=aes; nvram set ${p}_wsec=4
     else
       echo "Password must be 8-63 characters ($p). "
     fi
@@ -53,19 +53,52 @@ restart_single_hostapd() { # $1=wl1|wl0 $2=conf
   [ -f "$2" ] && hostapd -B "$2" >/dev/null 2>&1
 }
 
+patch_hostapd_conf() { # $1=conf $2=ssid $3=pass
+  conf=$1; ss=$2; pw=$3
+  [ -f "$conf" ] || return 1
+  if [ -n "$ss" ]; then
+    grep -v '^ssid=' "$conf" > "$conf.tmp"
+    echo "ssid=$ss" >> "$conf.tmp"
+    cat "$conf.tmp" > "$conf" && rm -f "$conf.tmp"
+  fi
+  if [ -n "$pw" ]; then
+    l=${#pw}
+    if [ $l -ge 8 ] && [ $l -le 63 ]; then
+      grep -v -E '^(wpa|wpa_passphrase|wpa_key_mgmt|wpa_pairwise|rsn_pairwise)=' "$conf" > "$conf.tmp"
+      {
+        echo "wpa=2"
+        echo "wpa_key_mgmt=WPA-PSK"
+        echo "rsn_pairwise=CCMP"
+        echo "wpa_passphrase=$pw"
+      } >> "$conf.tmp"
+      cat "$conf.tmp" > "$conf" && rm -f "$conf.tmp"
+    fi
+  fi
+}
+
 apply_hostapd_if_needed() {
   if [ "$UPLINK_IF" != "wl1" ] && [ -f /var/tmp/2G_hostapd_wl1.conf ]; then
     s1=$(nvram get wl1_ssid 2>/dev/null); p1=$(nvram get wl1_wpa_psk 2>/dev/null)
-    [ -n "$s1" ] && sed -i "s/^ssid=.*/ssid=$s1/" /var/tmp/2G_hostapd_wl1.conf
-    [ -n "$p1" ] && sed -i "s/^wpa_passphrase=.*/wpa_passphrase=$p1/" /var/tmp/2G_hostapd_wl1.conf
+    patch_hostapd_conf /var/tmp/2G_hostapd_wl1.conf "$s1" "$p1"
     restart_single_hostapd wl1 /var/tmp/2G_hostapd_wl1.conf
   fi
   if [ "$UPLINK_IF" != "wl0" ] && [ -f /var/tmp/5G_hostapd_wl0.conf ]; then
     s0=$(nvram get wl0_ssid 2>/dev/null); p0=$(nvram get wl0_wpa_psk 2>/dev/null)
-    [ -n "$s0" ] && sed -i "s/^ssid=.*/ssid=$s0/" /var/tmp/5G_hostapd_wl0.conf
-    [ -n "$p0" ] && sed -i "s/^wpa_passphrase=.*/wpa_passphrase=$p0/" /var/tmp/5G_hostapd_wl0.conf
+    patch_hostapd_conf /var/tmp/5G_hostapd_wl0.conf "$s0" "$p0"
     restart_single_hostapd wl0 /var/tmp/5G_hostapd_wl0.conf
   fi
+}
+
+band_needs_apply() { # $1=wl0|wl1 $2=conf $3=desired_ssid $4=desired_pass
+  cur=$(live_ssid_of "$1")
+  [ "$cur" != "$3" ] && return 0
+  if [ -n "$4" ]; then
+    grep -q '^wpa=2$' "$2" 2>/dev/null || return 0
+    grep -q '^wpa_passphrase=' "$2" 2>/dev/null || return 0
+    ws=$(wl -i "$1" wsec 2>/dev/null)
+    [ "$ws" = "0" ] && return 0
+  fi
+  return 1
 }
 
 save_desired() {
@@ -107,12 +140,14 @@ case "$1" in
     RADIO5=$(grep '^RADIO5=' $VPN/wifi.desired | cut -d= -f2-)
     need=0
     if [ "$UPLINK_IF" != "wl1" ]; then
-      cur1=$(live_ssid_of wl1)
-      if [ "$cur1" != "$SSID24" ]; then set_band wl1 "$SSID24" "$PASS24" "$RADIO24"; need=1; fi
+      if band_needs_apply wl1 /var/tmp/2G_hostapd_wl1.conf "$SSID24" "$PASS24"; then
+        set_band wl1 "$SSID24" "$PASS24" "$RADIO24"; need=1
+      fi
     fi
     if [ "$UPLINK_IF" != "wl0" ]; then
-      cur0=$(live_ssid_of wl0)
-      if [ "$cur0" != "$SSID5" ]; then set_band wl0 "$SSID5" "$PASS5" "$RADIO5"; need=1; fi
+      if band_needs_apply wl0 /var/tmp/5G_hostapd_wl0.conf "$SSID5" "$PASS5"; then
+        set_band wl0 "$SSID5" "$PASS5" "$RADIO5"; need=1
+      fi
     fi
     if [ "$need" = "1" ]; then
       nvram commit >/dev/null 2>&1

@@ -436,6 +436,10 @@ Expect about **20 Mbps** through OpenVPN on the BCM63177 (ARM Cortex-A7, no hard
 
 Keep the default-OFF, LAN-only maintenance toggle in the web UI. It lets you iterate on scripts over LAN/Wi-Fi without ever opening the case or reconnecting serial wires again.
 
+
+- **Stock `hostapd.conf` can come back with `wpa=0`.** After a `misc_rw` reset the firmware regenerated `/var/tmp/*_hostapd_*.conf` with `wpa=0` and no passphrase line, so merely substituting `wpa_passphrase=` left the AP open. `wifi-ctl.sh` now always writes `wpa=2`, `wpa_key_mgmt=WPA-PSK`, `rsn_pairwise=CCMP` and `wpa_passphrase=...`, and `apply-desired` re-applies when the live SSID differs or the file lacks `^wpa=2$`.
+- **The router's BusyBox is stripped.** It has no `mv` (nor `awk`, `wc`, `md5sum`). All scripts replace files with `cat tmp > dst && rm -f tmp`; avoid these applets in new code.
+
 ## License
 
 The original code in this repository is released under the [MIT License](LICENSE), copyright (c) 2026 Don Kautonen.
