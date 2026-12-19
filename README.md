@@ -440,6 +440,8 @@ Keep the default-OFF, LAN-only maintenance toggle in the web UI. It lets you ite
 - **Stock `hostapd.conf` can come back with `wpa=0`.** After a `misc_rw` reset the firmware regenerated `/var/tmp/*_hostapd_*.conf` with `wpa=0` and no passphrase line, so merely substituting `wpa_passphrase=` left the AP open. `wifi-ctl.sh` now always writes `wpa=2`, `wpa_key_mgmt=WPA-PSK`, `rsn_pairwise=CCMP` and `wpa_passphrase=...`, and `apply-desired` re-applies when the live SSID differs or the file lacks `^wpa=2$`.
 - **The router's BusyBox is stripped.** It has no `mv` (nor `awk`, `wc`, `md5sum`). All scripts replace files with `cat tmp > dst && rm -f tmp`; avoid these applets in new code.
 
+- **Wired WAN (`eth4`) got a DHCP lease but no DNS/NTP.** The stock firmware installs the bridge-filter rule `ebtables -A INPUT -i eth4+ -j DROP`, which drops frames arriving on the WAN port. `vxdhcpc` still succeeds because its `AF_PACKET` socket sees frames before that filter, so `eth4` shows an address and answers ARP, but unicast replies to the router (DNS on UDP/53, NTP on UDP/123) can be discarded. The symptom is an OpenVPN log full of `RESOLVE: Cannot resolve host address` and a clock stuck at 2016-01-01. In `eth4` mode `uplink-wifi.sh` now removes that drop (and re-checks every watchdog cycle), adds explicit `INPUT` accepts on `eth4` for `RELATED,ESTABLISHED`, DNS replies and NTP replies, and restores `/var/tmp/resolv.conf` from `/tmp/vpn/resolv.uplink` if it disappears. Switching back to the Wi-Fi uplink puts the stock `eth4` drop back, because `eth4` is then returned to `br0`.
+
 ## License
 
 The original code in this repository is released under the [MIT License](LICENSE), copyright (c) 2026 Don Kautonen.

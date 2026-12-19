@@ -100,12 +100,44 @@ DHCP_EOF
   fi
 }
 
+# The stock firmware installs bridge-filter rules that drop every frame arriving
+# on the WAN port (eth4): "ebtables -A INPUT -i eth4+ -j DROP" and the same in
+# EB_FORWARD_BEFORE_LAN. They stop the WAN port from leaking into the LAN bridge.
+# DHCP still works because vxdhcpc uses AF_PACKET sockets, which see frames before
+# the bridge filter, but unicast replies (DNS, NTP, OpenVPN) delivered to the
+# router can be discarded. While eth4 is used as a routed uplink it is not a
+# bridge port, so lift those drops; restore them when eth4 goes back to br0.
+ETH4_EB_DROPS="INPUT"
+eth4_wan_unlock() {
+  for ch in $ETH4_EB_DROPS; do
+    n=0
+    while ebtables -L $ch 2>/dev/null | grep -q '^-i eth4+ -j DROP' && [ $n -lt 4 ]; do
+      ebtables -D $ch -i eth4+ -j DROP 2>/dev/null || break
+      n=$((n+1))
+    done
+  done
+  # Stock INPUT policy is DROP; make sure replies to router-originated traffic on eth4 are accepted.
+  iptables -C INPUT -i eth4 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || \
+    iptables -I INPUT 1 -i eth4 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null
+  iptables -C INPUT -i eth4 -p udp --sport 53 -j ACCEPT 2>/dev/null || \
+    iptables -I INPUT 1 -i eth4 -p udp --sport 53 -j ACCEPT 2>/dev/null
+  iptables -C INPUT -i eth4 -p udp --sport 123 -j ACCEPT 2>/dev/null || \
+    iptables -I INPUT 1 -i eth4 -p udp --sport 123 -j ACCEPT 2>/dev/null
+}
+eth4_bridge_lock() {
+  for ch in $ETH4_EB_DROPS; do
+    ebtables -L $ch 2>/dev/null | grep -q '^-i eth4+ -j DROP' || \
+      ebtables -A $ch -i eth4+ -j DROP 2>/dev/null
+  done
+}
+
 setup_sta() {
   [ -f "$VPN/uplink.conf" ] || { log "Missing $VPN/uplink.conf"; return 1; }
   if [ -n "$(ip_of eth4)" ]; then
     ifconfig eth4 0.0.0.0 2>/dev/null
     brctl addif br0 eth4 2>/dev/null
   fi
+  eth4_bridge_lock
   kill_hostapd_for "$WIFI_IF"
   sleep 1
   for sub in "$WIFI_IF" "${WIFI_IF}.2" "${WIFI_IF}.3" "${WIFI_IF}.4"; do
@@ -139,6 +171,7 @@ setup_sta() {
 
 setup_eth4() {
   killall wpa_supplicant 2>/dev/null
+  eth4_wan_unlock
   ifconfig "$WIFI_IF" 0.0.0.0 2>/dev/null
   brctl delif br0 eth4 2>/dev/null
   ifconfig eth4 0.0.0.0 up 2>/dev/null
@@ -201,6 +234,11 @@ case "$1" in
     apply_lan
     if [ "$MODE" = "eth4" ]; then
       brctl delif br0 eth4 2>/dev/null
+      eth4_wan_unlock
+      if [ -s "$RUN/resolv.uplink" ] && ! grep -q '^nameserver' /var/tmp/resolv.conf 2>/dev/null && ! ifconfig tun0 >/dev/null 2>&1; then
+        cp "$RUN/resolv.uplink" /var/tmp/resolv.conf
+        log "ensure: restored uplink DNS to /var/tmp/resolv.conf"
+      fi
       if [ -z "$(ip_of eth4)" ] || ! route -n | grep -q '^0\.0\.0\.0.*eth4$'; then
         log "ensure: eth4 missing IP/route, running DHCP"
         setup_eth4 && run_dhcp
