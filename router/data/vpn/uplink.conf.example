@@ -1,0 +1,11 @@
+# wpa_supplicant configuration for the wireless uplink (Starlink or other upstream Wi-Fi).
+# Copy to /data/vpn/uplink.conf, set your SSID and passphrase, then chmod 600.
+# You can also set the uplink from the web UI (Wi-Fi tab -> Upstream Wi-Fi).
+# country= is the regulatory country code used by wpa_supplicant.
+ctrl_interface=/var/run/wpa_supplicant
+country=AU
+network={
+    ssid="YOUR_UPSTREAM_SSID"
+    psk="YOUR_UPSTREAM_PASSWORD"
+    key_mgmt=WPA-PSK
+}

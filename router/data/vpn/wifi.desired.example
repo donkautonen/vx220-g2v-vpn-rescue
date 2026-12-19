@@ -1,0 +1,11 @@
+# Desired access-point settings, re-applied at boot and every 60 s by svc-guard.sh.
+# Copy to /data/vpn/wifi.desired and chmod 600. The file is rewritten automatically
+# whenever Wi-Fi settings are saved from the web UI.
+# wl1 = 2.4 GHz, wl0 = 5 GHz. The radio listed in /data/vpn/uplink_if is used as
+# the wireless uplink and is skipped here. Leave PASS empty to keep the current key.
+SSID24=MyVPNNetwork
+PASS24=change-me-24
+RADIO24=1
+SSID5=MyVPNNetwork-5G
+PASS5=change-me-5g
+RADIO5=1

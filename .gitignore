@@ -1,0 +1,36 @@
+# Build outputs
+src/vxdhcpc
+src/vxhttpd
+src/vxhelp
+build/downloads/
+build/src/
+build/prefix-armv7/
+build/out/
+*.o
+
+# Secrets and device-specific configuration - never commit these
+auth.txt
+web.pass
+uplink.conf
+wifi.desired
+profile
+*.ovpn
+*.pem
+*.key
+*.crt
+*.p12
+wpa_supplicant*.conf
+openvpn
+openvpn.tar.gz
+openvpn.gz
+rcS.orig
+
+# Prebuilt binaries copied from the router
+router/data/vpn/vxdhcpc
+router/data/vpn/vxhttpd
+router/data/vpn/vxhelp
+
+# Editor / OS noise
+.DS_Store
+*.swp
+*~

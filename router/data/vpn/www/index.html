@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VX220-G2v VPN Router</title>
+<style>
+:root{--bg:#f3f5f7;--card:#fff;--ink:#1d2733;--mut:#667;--acc:#0a7d6b;--bad:#b3261e;--line:#e2e6ea}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:#1f2a37;color:#fff;padding:14px 20px;display:flex;justify-content:space-between;align-items:center}
+header h1{font-size:18px;margin:0;font-weight:600}header span{opacity:.75;font-size:13px}
+nav{display:flex;gap:4px;background:#fff;border-bottom:1px solid var(--line);padding:0 12px;overflow:auto}
+nav button{border:0;background:none;padding:12px 14px;font-size:15px;cursor:pointer;border-bottom:3px solid transparent;color:var(--mut)}
+nav button.on{color:var(--acc);border-color:var(--acc);font-weight:600}
+main{max-width:900px;margin:18px auto;padding:0 14px}
+section{display:none}section.on{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:14px}
+.card h2{margin:0 0 10px;font-size:16px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0}
+label{min-width:170px;color:var(--mut)}
+input,select{padding:8px 10px;border:1px solid #cbd2d9;border-radius:6px;font-size:15px;min-width:220px}
+button.b{background:var(--acc);color:#fff;border:0;border-radius:6px;padding:9px 14px;font-size:15px;cursor:pointer}
+button.b.sec{background:#e8ecef;color:var(--ink)}button.b.bad{background:var(--bad)}
+.pill{display:inline-block;padding:3px 10px;border-radius:99px;font-size:13px;font-weight:600}
+.ok{background:#d9f2ea;color:#0a6b58}.no{background:#fbe3e1;color:#9b241c}.wait{background:#fff3d6;color:#8a5a00}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+pre{background:#0f1720;color:#cfe3dc;padding:10px;border-radius:6px;max-height:260px;overflow:auto;font-size:12px;white-space:pre-wrap}
+.msg{font-size:14px;color:var(--acc);margin-left:6px}.muted{color:var(--mut);font-size:13px}
+</style>
+</head>
+<body>
+<header><h1>TP-Link VX220-G2v</h1><span>VPN router admin</span></header>
+<nav id="nav">
+<button data-t="vpn" class="on">VPN</button>
+<button data-t="wifi">Wi-Fi</button>
+<button data-t="net">Network &amp; DHCP</button>
+<button data-t="sec">Security &amp; System</button>
+</nav>
+<main>
+<section id="vpn" class="on">
+ <div class="card"><h2>VPN status</h2>
+  <div class="row"><span id="vstate" class="pill wait">…</span><span id="vinfo" class="muted"></span></div>
+  <div class="row"><button class="b" onclick="vpn('on')">Start VPN</button><button class="b sec" onclick="vpn('off')">Stop VPN</button></div>
+ </div>
+ <div class="card"><h2>Profile</h2>
+  <div class="row"><label>Favourites</label><span id="favs" class="row" style="margin:0"></span></div>
+  <div class="row"><label>Search country</label><input id="psearch" type="search" oninput="renderProfiles()" placeholder="e.g. Finland, Japan…" autocomplete="off"></div>
+  <div class="row"><label>Country / profile</label><select id="prof" onchange="CURPROF=this.value"></select><button class="b sec" onclick="setProf()">Select</button><button class="b sec" onclick="delProf()">Delete</button></div>
+  <div class="row"><label>Upload .ovpn profile</label><input type="file" id="upl" accept=".ovpn"><button class="b sec" onclick="upload()">Upload</button><span id="upmsg" class="msg"></span></div>
+ </div>
+ <div class="card"><h2>VPN service credentials</h2>
+  <div class="row"><label>Username</label><input id="au" autocomplete="off"></div>
+  <div class="row"><label>Password</label><input id="ap" type="password" autocomplete="new-password"></div>
+  <div class="row"><button class="b" onclick="saveAuth()">Save credentials</button><span id="aumsg" class="msg"></span><span id="auset" class="muted"></span></div>
+ </div>
+ <div class="card"><h2>Kill switch</h2>
+  <div class="row"><label>Block traffic if the VPN drops</label><select id="ks"><option value="on">Enabled</option><option value="off">Disabled</option></select><button class="b sec" onclick="setKs()">Save</button></div>
+ </div>
+ <div class="card"><h2>OpenVPN log</h2><pre id="vlog"></pre></div>
+</section>
+
+<section id="wifi">
+ <div class="card"><h2>Upstream Wi-Fi (internet uplink)</h2>
+  <table id="ult"></table>
+  <div class="row"><label>New network name (SSID)</label><input id="ulssid" maxlength="32" autocomplete="off"></div>
+  <div class="row"><label>Network password</label><input id="ulpass" type="password" placeholder="leave empty = keep current" autocomplete="new-password"></div>
+  <div class="row"><button class="b" onclick="saveUplink()">Save and connect</button><button class="b sec" onclick="loadUplink()">Refresh status</button><span id="ulmsg" class="msg"></span></div>
+  <p class="muted">This is the Wi-Fi network the router uses for its internet connection (for example a Starlink router). Changing it briefly interrupts internet and VPN. The password is never displayed on this page.</p>
+ </div>
+ <div class="card"><h2>2,4 GHz (wl1)</h2>
+  <div class="row"><label>Network name (SSID)</label><input id="s24" maxlength="32"></div>
+  <div class="row"><label>WPA2 password</label><input id="p24" type="password" placeholder="leave empty = no change"></div>
+  <div class="row"><label>Radio</label><select id="r24"><option value="1">On</option><option value="0">Off</option></select><span id="l24" class="muted"></span></div>
+ </div>
+ <div class="card"><h2>5 GHz (wl0)</h2>
+  <div class="row"><label>Network name (SSID)</label><input id="s5" maxlength="32"></div>
+  <div class="row"><label>WPA2 password</label><input id="p5" type="password" placeholder="leave empty = no change"></div>
+  <div class="row"><label>Radio</label><select id="r5"><option value="1">On</option><option value="0">Off</option></select><span id="l5" class="muted"></span></div>
+ </div>
+ <div class="card">
+  <div class="row"><button class="b" onclick="saveWifi()">Save and restart Wi-Fi</button><span id="wmsg" class="msg"></span></div>
+  <p class="muted">Note: Wi-Fi connections drop briefly. The settings are also saved to persistent storage and re-applied at boot.</p>
+ </div>
+</section>
+
+<section id="net">
+ <div class="card"><h2>Network status</h2><table id="nt"></table></div>
+ <div class="card"><h2>Connected devices</h2><table id="cl"><tr><th>IP</th><th>MAC</th><th>Name</th></tr></table></div>
+</section>
+
+<section id="sec">
+ <div class="card"><h2>Services</h2>
+  <div class="row"><label>Block unwanted services</label><span id="hd" class="pill wait">…</span>
+   <button class="b" onclick="svc('block')">Enable blocking</button><button class="b sec" onclick="svc('unblock')">Disable blocking</button></div>
+  <table id="sv"><tr><th>Palvelu</th><th>Tila</th></tr></table>
+  <p class="muted">Blocking stops the CWMP/TR-069, TR-143, UPnP, DLNA, Samba, SNMP and DDNS services and blocks TR-069 and remote management from the WAN side. Wi-Fi, Ethernet and NAT are left untouched.</p>
+ </div>
+ <div class="card"><h2>System</h2><table id="sys"></table>
+  <div class="row"><button class="b bad" onclick="rb()">Reboot router</button><span id="rbmsg" class="msg"></span></div>
+ </div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>{
+ document.querySelectorAll('#nav button').forEach(x=>x.classList.remove('on'));b.classList.add('on');
+ document.querySelectorAll('section').forEach(s=>s.classList.remove('on'));$(b.dataset.t).classList.add('on');
+ if(b.dataset.t==='wifi'){loadWifi();loadUplink();} if(b.dataset.t==='net')loadNet(); if(b.dataset.t==='sec')loadSec();
+});
+async function api(a,body,q){const o={method:body!==undefined?'POST':'GET'};if(body!==undefined){o.body=body;o.headers={'Content-Type':'application/x-www-form-urlencoded'}};
+ const r=await fetch('/cgi-bin/api.cgi?action='+a+(q||''),o);return r.json();}
+const form=o=>Object.entries(o).map(([k,v])=>k+'='+encodeURIComponent(v)).join('&');
+function stxt(s){return s==='connected'?'Connected':s==='connecting'?'Connecting…':'Disconnected'}
+async function loadStatus(){try{const s=await api('status');
+ const e=$('vstate');e.textContent=stxt(s.state);e.className='pill '+(s.state==='connected'?'ok':s.state==='connecting'?'wait':'no');
+ $('vinfo').textContent=(s.tun_ip?'tun0: '+s.tun_ip+' · ':'')+'Profile: '+(s.profile||'-');
+ $('vlog').textContent=(s.log||'').replace(/\\n/g,'\n');
+ $('auset').textContent=s.auth_set?'Credentials saved':'No credentials saved';
+ $('ks').value=s.killswitch?'on':'off';}catch(e){}}
+let PROFILES=[],SELECTED='',CURPROF='';
+// Optional favourite profiles: list profile file names as stored in /data/vpn/profiles, e.g.
+// const FAVS=['provider_finland_udp.ovpn','provider_germany_udp.ovpn'];
+const FAVS=[];
+const UP={'usa':'USA','uk':'UK','cbd':'CBD'};
+function plabel(n){let s=n.replace(/\.ovpn$/,'').replace(/_udp$/,'').replace(/_tcp$/,'');
+ const parts=s.split('_-_');return parts.map(p=>p.split('_').filter(Boolean).map(w=>UP[w]||(w==='and'||w==='via'?w:w.charAt(0).toUpperCase()+w.slice(1))).join(' ')).join(' - ');}
+function opt(n){const o=document.createElement('option');o.value=n;o.textContent=plabel(n);if(n===CURPROF)o.selected=true;return o;}
+function renderProfiles(){const sel=$('prof');CURPROF=sel.value||CURPROF;const q=($('psearch').value||'').trim().toLowerCase();sel.innerHTML='';
+ const fav=FAVS.filter(n=>PROFILES.includes(n));
+ if(fav.length){const g=document.createElement('optgroup');g.label='★ Favourites';fav.forEach(n=>g.appendChild(opt(n)));sel.appendChild(g);}
+ const g2=document.createElement('optgroup');g2.label=q?'Search results':'All profiles';let c=0;
+ PROFILES.map(n=>[plabel(n),n]).sort((a,b)=>a[0].localeCompare(b[0])).forEach(([l,n])=>{if(q&&!l.toLowerCase().includes(q)&&!n.toLowerCase().includes(q))return;g2.appendChild(opt(n));c++;});
+ g2.label+=' ('+c+')';sel.appendChild(g2);
+ if(CURPROF&&![...sel.options].some(o=>o.value===CURPROF&&o.selected)){const f=[...sel.options].find(o=>o.value===CURPROF);if(f)f.selected=true;}
+}
+function renderFavs(){const f=$('favs');f.innerHTML='';FAVS.filter(n=>PROFILES.includes(n)).forEach(n=>{const b=document.createElement('button');b.className='b sec';b.textContent='★ '+plabel(n);
+ b.onclick=async()=>{$('prof').value=n;CURPROF=n;await api('profile',form({profile:n}));SELECTED=n;loadStatus();};f.appendChild(b);});}
+async function loadProfiles(){const p=await api('profiles');PROFILES=p.profiles||[];SELECTED=p.selected||'';CURPROF=SELECTED;renderProfiles();renderFavs();}
+async function loadUplink(){try{const u=await api('uplink');const ok=u.state==='COMPLETED';
+ $('ult').innerHTML=[['Interface',u.if],['State',ok?'Connected':(u.state||'Disconnected')],['Connected network',u.ssid||'-'],['Configured network',u.configured_ssid||'-'],['IP address',u.ip||'-'],['Signal',u.signal?u.signal+' dBm':'-']].map(r=>'<tr><th>'+r[0]+'</th><td>'+String(r[1]).replace(/</g,'&lt;')+'</td></tr>').join('');
+ if(!$('ulssid').value&&u.configured_ssid)$('ulssid').value=u.configured_ssid;}catch(e){}}
+async function saveUplink(){const ss=$('ulssid').value.trim();if(!ss){$('ulmsg').textContent='Enter the network name';return;}
+ if(!confirm('Switch the upstream Wi-Fi to "'+ss+'"? Internet and VPN will drop briefly.'))return;
+ const r=await api('uplink',form({ssid:ss,pass:$('ulpass').value}));$('ulmsg').textContent=r.msg||'';$('ulpass').value='';setTimeout(loadUplink,20000);}
+async function vpn(v){await api('vpn',form({value:v,profile:$('prof').value}));setTimeout(loadStatus,1500)}
+async function setProf(){await api('profile',form({profile:$('prof').value}));loadStatus()}
+async function delProf(){if(confirm('Delete this profile?')){await api('delete',form({profile:$('prof').value}));loadProfiles()}}
+async function upload(){const f=$('upl').files[0];if(!f)return;const t=await f.text();
+ const r=await api('upload',t,'&name='+encodeURIComponent(f.name));$('upmsg').textContent=r.msg||'';loadProfiles()}
+async function saveAuth(){const r=await api('auth',form({user:$('au').value,pass:$('ap').value}));$('aumsg').textContent=r.msg||'';$('ap').value='';loadStatus()}
+async function setKs(){await api('killswitch',form({value:$('ks').value}));loadStatus()}
+async function loadWifi(){const w=await api('wifi');$('s24').value=w.g24.ssid;$('s5').value=w.g5.ssid;$('r24').value=w.g24.radio;$('r5').value=w.g5.radio;
+ $('l24').textContent='Active: '+w.g24.live_ssid;$('l5').textContent='Active: '+w.g5.live_ssid;}
+async function saveWifi(){if(!confirm('Wi-Fi will restart. Continue?'))return;
+ const r=await api('wifi',form({ssid24:$('s24').value,pass24:$('p24').value,radio24:$('r24').value,ssid5:$('s5').value,pass5:$('p5').value,radio5:$('r5').value,apply:'1'}));
+ $('wmsg').textContent=r.msg||'';$('p24').value='';$('p5').value='';}
+async function loadNet(){const n=await api('network');$('nt').innerHTML=[['LAN IP',n.lan_ip],['WAN interface',n.wan_if||'-'],['WAN IP',n.wan_ip||'-'],['Gateway',n.gateway||'-']].map(r=>'<tr><th>'+r[0]+'</th><td>'+(r[1]||'')+'</td></tr>').join('');
+ $('cl').innerHTML='<tr><th>IP</th><th>MAC</th><th>Name</th></tr>'+n.clients.map(c=>'<tr><td>'+c.ip+'</td><td>'+c.mac+'</td><td>'+(c.name||'')+'</td></tr>').join('');}
+const names={cwmp:'CWMP / TR-069',tr143d:'TR-143',upnpd:'UPnP',minidlnad:'DLNA',smbd:'Samba (smbd)',nmbd:'Samba (nmbd)',snmpd:'SNMP',dyndns:'DynDNS',noipdns:'No-IP',httpd:'Stock web UI',telnetd:'Telnet'};
+async function loadSec(){const s=await api('security');const h=$('hd');h.textContent=s.harden_enabled?'Enabled':'Disabled';h.className='pill '+(s.harden_enabled?'ok':'no');
+ $('sv').innerHTML='<tr><th>Service</th><th>Status</th></tr>'+Object.entries(s.services).map(([k,v])=>'<tr><td>'+(names[k]||k)+'</td><td>'+(v==='running'?'Running':'Stopped')+'</td></tr>').join('');
+ const up=Math.floor(s.uptime);$('sys').innerHTML=[['Uptime',Math.floor(up/86400)+' d '+Math.floor(up%86400/3600)+' h '+Math.floor(up%3600/60)+' min'],['Load',s.load],['Memory available',Math.round(s.mem_avail_kb/1024)+' / '+Math.round(s.mem_total_kb/1024)+' MB'],['/data free',s.data_free_kb+' KB']].map(r=>'<tr><th>'+r[0]+'</th><td>'+r[1]+'</td></tr>').join('');}
+async function svc(v){await api('svc',form({value:v==='block'?'block':'off'}));loadSec()}
+async function rb(){if(!confirm('Reboot the router?'))return;const r=await api('reboot',form({}));$('rbmsg').textContent=r.msg;}
+loadStatus();loadProfiles();setInterval(()=>{if($('vpn').classList.contains('on'))loadStatus()},5000);
+</script>
+</body>
+</html>

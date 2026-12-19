@@ -1,0 +1,7 @@
+# OpenVPN service credentials (used with --auth-user-pass).
+# Copy this file to /data/vpn/auth.txt and replace both lines, or enter the
+# credentials in the web UI ("VPN service credentials"). Keep it chmod 600.
+# Line 1: username
+# Line 2: password
+your-vpn-username
+your-vpn-password
