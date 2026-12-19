@@ -17,6 +17,7 @@ Somewhere, an ISP handed out a perfectly capable dual-band router/modem, locked 
 - [ISP Hardening & Audit](#isp-hardening--audit)
 - [Architecture & Dual-Radio Wireless Uplink](#architecture--dual-radio-wireless-uplink)
 - [Build & Installation](#build--installation)
+- [Cloning to a Second Unit](#cloning-to-a-second-unit)
 - [Configuration files](#configuration-files)
 - [Web UI](#web-ui)
 - [Troubleshooting](#troubleshooting)
@@ -260,6 +261,88 @@ After the reboot (give it a couple of minutes), connect a computer to a LAN port
 1. **Wi-Fi tab:** check the upstream connection, and set the names and WPA2 passwords of your VPN Wi-Fi network.
 2. **VPN tab:** upload your `.ovpn` profiles, save the VPN service credentials, choose a profile, enable the kill switch and start the VPN.
 3. **Security & System tab:** confirm that the ISP services are stopped.
+
+## Cloning to a Second Unit
+
+Once one unit works, the whole setup can be copied to another identical VX220-G2v as a single tarball. Do this over the serial console of the second unit, the same way as the first installation.
+
+### 1. Pack the working unit
+
+On the working unit (serial root shell):
+
+```sh
+cd / && tar -czf /tmp/vx220-clone.tar.gz data/vpn
+ls -l /tmp/vx220-clone.tar.gz
+```
+
+Copy `/tmp/vx220-clone.tar.gz` to your computer with TFTP in the other direction, for example by running a TFTP server that accepts writes, or rebuild the bundle from this repository plus your own configuration. Then remove the temporary file: `rm -f /tmp/vx220-clone.tar.gz`.
+
+> **Warning:** the clone tarball contains your VPN credentials, `.ovpn` profiles, the upstream Wi-Fi password and the Wi-Fi keys in `wifi.desired`. Keep it private, never commit or share it, and delete copies you no longer need.
+
+### 2. Avoid SSID collisions
+
+Two identical routers fresh from the same ISP often have the same factory Wi-Fi name, and that name may also be the name of your upstream network. If the second unit boots with the same SSID as the upstream router, clients (and the unit's own uplink) can roam to the wrong box. Give the second unit its own AP name:
+
+- Before or right after extracting the clone, set a unique name in NVRAM and commit it, so the stock configuration does not bring back the factory SSID on the next boot:
+
+  ```sh
+  nvram set wl0_ssid="MyVPNNetwork2"
+  nvram set wl1_ssid="MyVPNNetwork2"
+  nvram commit
+  ```
+
+- Edit `/data/vpn/wifi.desired` on the second unit so `SSID24=` and `SSID5=` use the new name (keep the `PASS24`/`PASS5` lines unless you want new keys), and keep the file private: `chmod 600 /data/vpn/wifi.desired`. `boot-hook.sh` and `svc-guard.sh` re-apply this file, so it wins over the stock settings after boot.
+- The upstream SSID in `/data/vpn/uplink.conf` must stay the name of the upstream network, not the new AP name.
+- If the clone tarball does not contain `wifi.desired`, create it from [`router/data/vpn/wifi.desired.example`](router/data/vpn/wifi.desired.example).
+
+### 3. Deploy over TFTP
+
+Connect your computer to a LAN port of the second unit and serve the tarball from a TFTP server. From the serial root shell:
+
+```sh
+tftp -g -r vx220-clone.tar.gz -l /tmp/vx220-clone.tar.gz 192.168.1.100
+tar -tzf /tmp/vx220-clone.tar.gz | head -n 5
+tar -xzf /tmp/vx220-clone.tar.gz -C /
+rm -f /tmp/vx220-clone.tar.gz
+chmod 755 /data/vpn/*.sh /data/vpn/vxhttpd /data/vpn/vxhelp /data/vpn/vxdhcpc /data/vpn/www/cgi-bin/api.cgi
+chmod 600 /data/vpn/auth.txt /data/vpn/uplink.conf /data/vpn/profiles/*.ovpn
+touch /data/vpn/harden_enabled
+ls -la /data/vpn; ls /data/vpn/profiles | grep -c '\.ovpn$'; df /data
+```
+
+Keep each serial command short (well under 120 characters); long lines can lose characters on a software UART bridge.
+
+### 4. Install the boot hook
+
+The tarball only fills `/data/vpn`; the second unit's root filesystem still needs the hook:
+
+```sh
+mount -t ubifs -o remount,rw ubi:rootfs_ubifs /
+[ -f /data/vpn/rcS.orig ] || cp -p /etc/init.d/rcS /data/vpn/rcS.orig
+grep -q '/data/vpn/boot-hook.sh' /etc/init.d/rcS || echo '[ -x /data/vpn/boot-hook.sh ] && /data/vpn/boot-hook.sh &' >> /etc/init.d/rcS
+sh -n /etc/init.d/rcS && tail -n 3 /etc/init.d/rcS
+sync 2>/dev/null
+mount -t ubifs -o remount,ro ubi:rootfs_ubifs /
+reboot
+```
+
+### 5. Verify after reboot
+
+Wait two to three minutes, then check over serial and from a computer:
+
+```sh
+wl -i wl0 status | head -n 3; wl -i wl1 status | head -n 3
+wpa_cli -i wl1 status | grep -E 'wpa_state|ssid'
+ifconfig br0 | grep 'inet addr'; ifconfig tun0 | grep 'inet addr'
+ping -c 3 1.1.1.1
+ls /data/vpn/profiles | grep -c '\.ovpn$'
+ps | grep -E 'vxhttpd|openvpn|cwmp|tr143d|snmpd' | grep -v grep
+```
+
+- The AP radio shows the new, unique SSID, and a Wi-Fi scan from a computer lists it.
+- The uplink radio is associated with the upstream network and has an address from it.
+- `br0` is `192.168.50.1`, `http://192.168.50.1/` answers, and the VPN is connected with no packet loss.
+- ISP remote-management services (`cwmp`, `tr143d`, `snmpd`, the stock `httpd`) are not running.
 
 ## Configuration files
 
