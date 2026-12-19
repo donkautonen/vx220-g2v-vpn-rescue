@@ -1,7 +1,8 @@
 #!/bin/sh
 # net-status.sh - LAN/WAN status + connected clients (JSON)
 H=/data/vpn/vxhelp
-UPLINK_IF=$(cat /data/vpn/uplink_if 2>/dev/null)
+MODE=$(cat /data/vpn/uplink_mode 2>/dev/null)
+if [ "$MODE" = "eth4" ]; then UPLINK_IF=eth4; else UPLINK_IF=$(cat /data/vpn/uplink_if 2>/dev/null); fi
 j() { $H echo -n "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 ipof() { ifconfig "$1" 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p'; }
 lan=$(ipof br0)

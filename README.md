@@ -21,6 +21,7 @@ Somewhere, an ISP handed out a perfectly capable dual-band router/modem, locked 
 - [Configuration files](#configuration-files)
 - [Web UI](#web-ui)
 - [Troubleshooting](#troubleshooting)
+- [Field Notes & Lessons Learned](#field-notes--lessons-learned)
 - [License](#license)
 
 ## What it becomes
@@ -46,6 +47,7 @@ Somewhere, an ISP handed out a perfectly capable dual-band router/modem, locked 
 └── router/data/vpn/             files that live in /data/vpn on the router
     ├── boot-hook.sh             started once at boot by /etc/init.d/rcS
     ├── harden.sh                stops/blocks ISP remote-management services
+    ├── ssh-ctl.sh               LAN-only maintenance access toggle (default OFF)
     ├── svc-guard.sh             60 s watchdog: hardening, uplink, kill switch, VPN, UI
     ├── start-ui.sh              starts the custom web UI
     ├── uplink-wifi.sh           wireless STA uplink + LAN 192.168.50.1
@@ -143,7 +145,7 @@ This behaviour was reasoned from the firmware and boot logs; if you test a reset
                                                        NAT + kill switch (iptables)
 ```
 
-- **Wireless uplink.** The radio named in `/data/vpn/uplink_if` (`wl0` = 5 GHz or `wl1` = 2.4 GHz; default `wl0`) is removed from the LAN bridge and switched to station mode. `wpa_supplicant` joins the upstream network defined in `/data/vpn/uplink.conf`. Choose the band on which the upstream network is strongest.
+- **Wireless uplink.** The radio named in `/data/vpn/uplink_if` (`wl0` = 5 GHz or `wl1` = 2.4 GHz; default `wl1`, see Field Notes) is removed from the LAN bridge and switched to station mode. `wpa_supplicant` joins the upstream network defined in `/data/vpn/uplink.conf`. Choose the band on which the upstream network is strongest.
 - **DHCP client.** BusyBox on this firmware has no `printf`/`dd`, and the firewall rules get in the way of ordinary clients, so [`vxdhcpc`](src/vxdhcpc.c) is a minimal DHCPv4 client that uses `AF_PACKET` sockets and prints shell variables (`IP=`, `MASK=`, `GW=`, `DNS=`, `LEASE=`). After the lease, the clock is synced with NTP so TLS certificate checks in OpenVPN succeed.
 - **Access point / LAN.** The other radio keeps beaconing as the access point (bridged into `br0`). The LAN is moved to **192.168.50.1/24**, and the DHCP server hands out 192.168.50.100–200. Using a different subnet from the upstream router (often 192.168.1.0/24) avoids routing conflicts.
 - **OpenVPN 2.6.14.** A static ARMv7 build with OpenSSL 3.0.16 and the compression stub. The compressed binary is stored as `/data/vpn/openvpn.tar.gz` and unpacked to RAM (`/tmp/vpn`) to reduce flash writes. Profiles live in `/data/vpn/profiles/`.
@@ -214,7 +216,8 @@ echo 80 > ui_port            # custom UI on port 80 (replaces stock httpd)
 touch harden_enabled         # enable ISP service blocking
 echo 1 > killswitch          # enable the VPN kill switch
 echo 0 > enabled             # VPN stays off until configured
-echo wl0 > uplink_if         # radio used as uplink: wl0 (5 GHz) or wl1 (2.4 GHz)
+echo wl1 > uplink_if         # radio used as uplink: wl1 (2.4 GHz, recommended) or wl0 (5 GHz)
+echo wifi > uplink_mode      # wifi (STA on uplink_if) or eth4 (wired WAN port)
 echo 192.168.50.1 > lan_ip
 ```
 
@@ -351,7 +354,9 @@ All live in `/data/vpn` on the router. Templates are in [`router/data/vpn/`](rou
 | File | Meaning |
 | --- | --- |
 | `uplink.conf` | `wpa_supplicant` config for the upstream Wi-Fi ([example](router/data/vpn/uplink.conf.example)) |
-| `uplink_if` | Radio used as uplink: `wl0` (5 GHz) or `wl1` (2.4 GHz) |
+| `uplink_if` | Radio used as uplink: `wl1` (2.4 GHz, default) or `wl0` (5 GHz) |
+| `uplink_mode` | `wifi` (default, STA uplink on `uplink_if`) or `eth4` (wired Ethernet WAN) |
+| `ssh_enabled` | Maintenance access state; reset to `0` on every boot by `boot-hook.sh` |
 | `uplink_country` | Country code written into `uplink.conf` by the web UI (default `AU`) |
 | `lan_ip` | LAN address (default `192.168.50.1`) |
 | `wifi.desired` | AP SSIDs, WPA2 keys and radio states re-applied at boot ([example](router/data/vpn/wifi.desired.example)) |
@@ -373,6 +378,25 @@ Never commit real credentials, profiles or keys; `.gitignore` excludes them.
 - **Network & DHCP:** LAN/WAN addresses, gateway, connected devices.
 - **Security & System:** hardening toggle, service states, uptime, memory, free `/data` space, reboot.
 
+### Uplink mode selector
+
+The **Wi-Fi** tab has an *Uplink mode* selector:
+
+- **Wi-Fi (wl1)** (default, `uplink_mode=wifi`): the STA radio joins the upstream network from `uplink.conf`.
+- **Wired WAN (eth4)** (`uplink_mode=eth4`): `wpa_supplicant` is stopped, `eth4` is removed from `br0`, and DHCP runs on the WAN port. Switching back to Wi-Fi re-bridges `eth4` and restarts the STA.
+
+The choice is stored in `/data/vpn/uplink_mode` (and mirrored as a `# UPLINK_MODE=` comment in `uplink.conf`). NAT, the kill switch and OpenVPN are re-applied automatically after a switch.
+
+### LAN-only maintenance access
+
+The **Security** tab has a *Maintenance access (LAN only)* toggle, handled by `ssh-ctl.sh`:
+
+- **Off by default** and forced off on every boot (`boot-hook.sh` writes `ssh_enabled=0`).
+- When enabled it starts `utelnetd -i br0 -p 2323 -l /bin/login` (reachable at `192.168.50.1:2323`) and inserts iptables rules that ACCEPT port 2323 only on `-i br0` and DROP it on every other interface.
+- While enabled, the `maint_upload` API action accepts updated `*.sh`, `api.cgi` or `index.html` files (plain file names only). It refuses uploads while maintenance access is off.
+
+Turn the toggle off again when finished.
+
 ## Troubleshooting
 
 | Symptom | Things to check |
@@ -384,6 +408,33 @@ Never commit real credentials, profiles or keys; `.gitignore` excludes them.
 | AP not beaconing | `wl -i wl1 bss`; `uplink-wifi.sh` removes `country_code` from the AP hostapd config because the STA uplink resets the regulatory domain |
 | VPN stuck connecting | `/tmp/vpn/openvpn.log`; clock not synced (NTP); wrong credentials; profile requires compression |
 | Nothing starts after reboot | Check `tail -n 3 /etc/init.d/rcS` over serial and restore `/data/vpn/rcS.orig` if needed |
+
+## Field Notes & Lessons Learned
+
+Practical discoveries from building a second unit.
+
+### 2025 ISP OTA lock & CFE dual-image rollback
+
+Newer ISP OTA updates (2025) install a SquashFS image into the second image slot (`mtd5`, `image_update`) and lock the serial console with a password. The Broadcom CFE bootloader (`1.0.38`) is unaffected:
+
+1. Power on with the UART attached and press lowercase **`t`** during the 1-second prompt `*** Press 't' to stop auto run ***`. No password is required.
+2. From CFE, boot the original 2022 image (writable UBIFS slot).
+3. Back up and then clear the incompatible 2025 `misc_rw` configuration.
+4. Erase **only** `mtd5` (`image_update`). The 2022 UBIFS firmware then boots by itself on every cold power-on.
+
+Always back up the flash partitions before erasing anything, and never touch the bootloader or the active image slot.
+
+### Radio role swap (5 GHz AP / 2.4 GHz STA)
+
+Running the client access point on 5 GHz (`wl0`) and the upstream Wi-Fi station on 2.4 GHz (`wl1`) avoids single-radio contention and gives much cleaner throughput. This is now the default (`uplink_if=wl1`).
+
+### Realistic OpenVPN throughput ceiling
+
+Expect about **20 Mbps** through OpenVPN on the BCM63177 (ARM Cortex-A7, no hardware AES acceleration), even if the raw uplink is faster. That is plenty for HD/4K streaming.
+
+### Never solder twice
+
+Keep the default-OFF, LAN-only maintenance toggle in the web UI. It lets you iterate on scripts over LAN/Wi-Fi without ever opening the case or reconnecting serial wires again.
 
 ## License
 

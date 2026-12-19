@@ -60,12 +60,13 @@ pre{background:#0f1720;color:#cfe3dc;padding:10px;border-radius:6px;max-height:2
 </section>
 
 <section id="wifi">
- <div class="card"><h2>Upstream Wi-Fi (internet uplink)</h2>
+ <div class="card"><h2>Internet uplink</h2>
   <table id="ult"></table>
-  <div class="row"><label>New network name (SSID)</label><input id="ulssid" maxlength="32" autocomplete="off"></div>
-  <div class="row"><label>Network password</label><input id="ulpass" type="password" placeholder="leave empty = keep current" autocomplete="new-password"></div>
+  <div class="row"><label>Uplink mode</label><select id="ulmode" onchange="toggleUlMode()"><option value="wifi">Wi-Fi (wl1)</option><option value="eth4">Wired WAN (eth4)</option></select></div>
+  <div class="row ulw"><label>New network name (SSID)</label><input id="ulssid" maxlength="32" autocomplete="off"></div>
+  <div class="row ulw"><label>Network password</label><input id="ulpass" type="password" placeholder="leave empty = keep current" autocomplete="new-password"></div>
   <div class="row"><button class="b" onclick="saveUplink()">Save and connect</button><button class="b sec" onclick="loadUplink()">Refresh status</button><span id="ulmsg" class="msg"></span></div>
-  <p class="muted">This is the Wi-Fi network the router uses for its internet connection (for example a Starlink router). Changing it briefly interrupts internet and VPN. The password is never displayed on this page.</p>
+  <p class="muted">Wi-Fi mode: the 2.4 GHz radio (wl1) joins an upstream network. Wired WAN mode: plug the upstream router into the WAN port (eth4). This is the Wi-Fi network the router uses for its internet connection (for example a Starlink router). Changing it briefly interrupts internet and VPN. The password is never displayed on this page.</p>
  </div>
  <div class="card"><h2>2,4 GHz (wl1)</h2>
   <div class="row"><label>Network name (SSID)</label><input id="s24" maxlength="32"></div>
@@ -92,8 +93,13 @@ pre{background:#0f1720;color:#cfe3dc;padding:10px;border-radius:6px;max-height:2
  <div class="card"><h2>Services</h2>
   <div class="row"><label>Block unwanted services</label><span id="hd" class="pill wait">…</span>
    <button class="b" onclick="svc('block')">Enable blocking</button><button class="b sec" onclick="svc('unblock')">Disable blocking</button></div>
-  <table id="sv"><tr><th>Palvelu</th><th>Tila</th></tr></table>
+  <table id="sv"><tr><th>Service</th><th>State</th></tr></table>
   <p class="muted">Blocking stops the CWMP/TR-069, TR-143, UPnP, DLNA, Samba, SNMP and DDNS services and blocks TR-069 and remote management from the WAN side. Wi-Fi, Ethernet and NAT are left untouched.</p>
+ </div>
+ <div class="card"><h2>Maintenance access (LAN only)</h2>
+  <p><span id="sshstate" class="pill no">Off</span> <span id="sshinfo" class="muted"></span></p>
+  <div class="row"><button class="b" onclick="setSsh('on')">Enable</button><button class="b sec" onclick="setSsh('off')">Disable</button></div>
+  <p class="muted">Off by default and switched off again on every boot. When enabled, a telnet login (utelnetd) listens on the LAN bridge only (br0, port 2323) and the script upload endpoint is unlocked, so scripts can be updated over Wi-Fi/LAN without opening the case. Disable it when you are done.</p>
  </div>
  <div class="card"><h2>System</h2><table id="sys"></table>
   <div class="row"><button class="b bad" onclick="rb()">Reboot router</button><span id="rbmsg" class="msg"></span></div>
@@ -136,12 +142,21 @@ function renderProfiles(){const sel=$('prof');CURPROF=sel.value||CURPROF;const q
 function renderFavs(){const f=$('favs');f.innerHTML='';FAVS.filter(n=>PROFILES.includes(n)).forEach(n=>{const b=document.createElement('button');b.className='b sec';b.textContent='★ '+plabel(n);
  b.onclick=async()=>{$('prof').value=n;CURPROF=n;await api('profile',form({profile:n}));SELECTED=n;loadStatus();};f.appendChild(b);});}
 async function loadProfiles(){const p=await api('profiles');PROFILES=p.profiles||[];SELECTED=p.selected||'';CURPROF=SELECTED;renderProfiles();renderFavs();}
-async function loadUplink(){try{const u=await api('uplink');const ok=u.state==='COMPLETED';
- $('ult').innerHTML=[['Interface',u.if],['State',ok?'Connected':(u.state||'Disconnected')],['Connected network',u.ssid||'-'],['Configured network',u.configured_ssid||'-'],['IP address',u.ip||'-'],['Signal',u.signal?u.signal+' dBm':'-']].map(r=>'<tr><th>'+r[0]+'</th><td>'+String(r[1]).replace(/</g,'&lt;')+'</td></tr>').join('');
+function toggleUlMode(){const w=$('ulmode').value!=='eth4';document.querySelectorAll('.ulw').forEach(el=>el.style.display=w?'':'none');}
+async function loadUplink(){try{const u=await api('uplink');const ok=u.state==='COMPLETED';const m=u.mode||'wifi';
+ $('ulmode').value=m;toggleUlMode();
+ const rows=[['Uplink mode',m==='eth4'?'Wired WAN (eth4)':'Wi-Fi ('+u.if+')'],['State',ok?'Connected':(u.state==='LINK'?'Cable connected (no IP)':(u.state||'Disconnected'))]];
+ if(m!=='eth4')rows.push(['Connected network',u.ssid||'-'],['Configured network',u.configured_ssid||'-']);
+ rows.push(['IP address',u.ip||'-']);
+ if(m!=='eth4')rows.push(['Signal',u.signal?u.signal+' dBm':'-']);
+ $('ult').innerHTML=rows.map(r=>'<tr><th>'+r[0]+'</th><td>'+String(r[1]).replace(/</g,'&lt;')+'</td></tr>').join('');
  if(!$('ulssid').value&&u.configured_ssid)$('ulssid').value=u.configured_ssid;}catch(e){}}
-async function saveUplink(){const ss=$('ulssid').value.trim();if(!ss){$('ulmsg').textContent='Enter the network name';return;}
+async function saveUplink(){const m=$('ulmode').value;
+ if(m==='eth4'){if(!confirm('Switch the uplink to wired WAN (eth4)? Internet and VPN will drop briefly.'))return;
+  const r=await api('uplink',form({mode:'eth4'}));$('ulmsg').textContent=r.msg||'';setTimeout(loadUplink,15000);return;}
+ const ss=$('ulssid').value.trim();if(!ss){$('ulmsg').textContent='Enter the network name';return;}
  if(!confirm('Switch the upstream Wi-Fi to "'+ss+'"? Internet and VPN will drop briefly.'))return;
- const r=await api('uplink',form({ssid:ss,pass:$('ulpass').value}));$('ulmsg').textContent=r.msg||'';$('ulpass').value='';setTimeout(loadUplink,20000);}
+ const r=await api('uplink',form({mode:'wifi',ssid:ss,pass:$('ulpass').value}));$('ulmsg').textContent=r.msg||'';$('ulpass').value='';setTimeout(loadUplink,20000);}
 async function vpn(v){await api('vpn',form({value:v,profile:$('prof').value}));setTimeout(loadStatus,1500)}
 async function setProf(){await api('profile',form({profile:$('prof').value}));loadStatus()}
 async function delProf(){if(confirm('Delete this profile?')){await api('delete',form({profile:$('prof').value}));loadProfiles()}}
@@ -157,7 +172,9 @@ async function saveWifi(){if(!confirm('Wi-Fi will restart. Continue?'))return;
 async function loadNet(){const n=await api('network');$('nt').innerHTML=[['LAN IP',n.lan_ip],['WAN interface',n.wan_if||'-'],['WAN IP',n.wan_ip||'-'],['Gateway',n.gateway||'-']].map(r=>'<tr><th>'+r[0]+'</th><td>'+(r[1]||'')+'</td></tr>').join('');
  $('cl').innerHTML='<tr><th>IP</th><th>MAC</th><th>Name</th></tr>'+n.clients.map(c=>'<tr><td>'+c.ip+'</td><td>'+c.mac+'</td><td>'+(c.name||'')+'</td></tr>').join('');}
 const names={cwmp:'CWMP / TR-069',tr143d:'TR-143',upnpd:'UPnP',minidlnad:'DLNA',smbd:'Samba (smbd)',nmbd:'Samba (nmbd)',snmpd:'SNMP',dyndns:'DynDNS',noipdns:'No-IP',httpd:'Stock web UI',telnetd:'Telnet'};
-async function loadSec(){const s=await api('security');const h=$('hd');h.textContent=s.harden_enabled?'Enabled':'Disabled';h.className='pill '+(s.harden_enabled?'ok':'no');
+async function loadSsh(){try{const s=await api('ssh');const e=$('sshstate');e.textContent=s.enabled?'On':'Off';e.className='pill '+(s.enabled?'ok':'no');$('sshinfo').textContent=s.enabled?('Address: '+s.bind+':'+s.port+' (br0/LAN only)'):'Closed';}catch(e){}}
+async function setSsh(v){if(v==='on'&&!confirm('Open LAN maintenance access on port 2323 (LAN only)?'))return;await api('ssh',form({value:v}));loadSsh();}
+async function loadSec(){loadSsh();const s=await api('security');const h=$('hd');h.textContent=s.harden_enabled?'Enabled':'Disabled';h.className='pill '+(s.harden_enabled?'ok':'no');
  $('sv').innerHTML='<tr><th>Service</th><th>Status</th></tr>'+Object.entries(s.services).map(([k,v])=>'<tr><td>'+(names[k]||k)+'</td><td>'+(v==='running'?'Running':'Stopped')+'</td></tr>').join('');
  const up=Math.floor(s.uptime);$('sys').innerHTML=[['Uptime',Math.floor(up/86400)+' d '+Math.floor(up%86400/3600)+' h '+Math.floor(up%3600/60)+' min'],['Load',s.load],['Memory available',Math.round(s.mem_avail_kb/1024)+' / '+Math.round(s.mem_total_kb/1024)+' MB'],['/data free',s.data_free_kb+' KB']].map(r=>'<tr><th>'+r[0]+'</th><td>'+r[1]+'</td></tr>').join('');}
 async function svc(v){await api('svc',form({value:v==='block'?'block':'off'}));loadSec()}

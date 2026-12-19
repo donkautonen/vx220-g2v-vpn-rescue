@@ -1,5 +1,5 @@
 #!/bin/sh
-# uplink-wifi.sh - Wireless STA uplink (wl0 -> Starlink/upstream Wi-Fi) + LAN 192.168.50.1/24
+# uplink-wifi.sh - Wireless STA (wl1) or wired WAN (eth4) uplink + LAN 192.168.50.1/24
 VPN=/data/vpn
 RUN=/tmp/vpn
 LOG=$RUN/uplink.log
@@ -7,20 +7,26 @@ PATH=/bin:/sbin:/usr/bin:/usr/sbin:$PATH
 export PATH
 
 mkdir -p $RUN /var/run/wpa_supplicant
-IF=$(cat $VPN/uplink_if 2>/dev/null)
-[ -z "$IF" ] && IF=wl0
+get_mode() {
+  m=$(cat $VPN/uplink_mode 2>/dev/null)
+  [ -z "$m" ] && m=$(sed -n 's/^# *UPLINK_MODE=\([a-z0-9]*\).*/\1/p' $VPN/uplink.conf 2>/dev/null | head -n 1)
+  [ "$m" = "eth4" ] && echo eth4 || echo wifi
+}
+MODE=$(get_mode)
+WIFI_IF=$(cat $VPN/uplink_if 2>/dev/null)
+[ "$WIFI_IF" = "wl0" ] || [ "$WIFI_IF" = "wl1" ] || WIFI_IF=wl1
+if [ "$MODE" = "eth4" ]; then IF=eth4; else IF=$WIFI_IF; fi
 LAN_IP=$(cat $VPN/lan_ip 2>/dev/null)
 [ -z "$LAN_IP" ] && LAN_IP=192.168.50.1
 LAN_NET=$(echo "$LAN_IP" | sed 's/\.[0-9]*$//')
 
 log() { echo "$(date '+%H:%M:%S') $*" >> $LOG; }
-
 ip_of() { ifconfig "$1" 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p'; }
 
 # Keep the AP radio (the one NOT used as uplink) beaconing across boots.
 # hostapd on this firmware stalls in COUNTRY_UPDATE when the config carries
 # country_code (regulatory domain is reset to 00 by the STA uplink), so drop it.
-ap_if() { [ "$IF" = "wl0" ] && echo wl1 || echo wl0; }
+ap_if() { [ "$WIFI_IF" = "wl0" ] && echo wl1 || echo wl0; }
 fix_ap_conf() {
   c="$1"
   [ -f "$c" ] || return 0
@@ -28,6 +34,7 @@ fix_ap_conf() {
 }
 ensure_ap() {
   A=$(ap_if)
+  need=0
   if [ "$A" = "wl0" ]; then c=/var/tmp/5G_hostapd_wl0.conf; pat=5G_hostapd_wl0; want=$(grep '^SSID5=' $VPN/wifi.desired 2>/dev/null | cut -d= -f2-)
   else c=/var/tmp/2G_hostapd_wl1.conf; pat=2G_hostapd_wl1; want=$(grep '^SSID24=' $VPN/wifi.desired 2>/dev/null | cut -d= -f2-); fi
   [ -f "$c" ] || return 0
@@ -77,7 +84,7 @@ apply_lan() {
   fi
   if ! grep -q "option router $LAN_IP" /var/tmp/dconf/udhcpd.conf 2>/dev/null || ! pidof dhcpd >/dev/null 2>&1; then
     mkdir -p /var/tmp/dconf
-    cat > /var/tmp/dconf/udhcpd.conf <<EOF
+    cat > /var/tmp/dconf/udhcpd.conf <<DHCP_EOF
 interface br0
 start ${LAN_NET}.100
 end ${LAN_NET}.200
@@ -85,7 +92,7 @@ option lease 86400
 option subnet 255.255.255.0
 option router ${LAN_IP}
 option dns ${LAN_IP},0.0.0.0
-EOF
+DHCP_EOF
     killall dhcpd 2>/dev/null
     sleep 1
     dhcpd /var/tmp/dconf/udhcpd.conf >/dev/null 2>&1 &
@@ -95,35 +102,54 @@ EOF
 
 setup_sta() {
   [ -f "$VPN/uplink.conf" ] || { log "Missing $VPN/uplink.conf"; return 1; }
-  kill_hostapd_for "$IF"
+  if [ -n "$(ip_of eth4)" ]; then
+    ifconfig eth4 0.0.0.0 2>/dev/null
+    brctl addif br0 eth4 2>/dev/null
+  fi
+  kill_hostapd_for "$WIFI_IF"
   sleep 1
-  for sub in "$IF" "${IF}.2" "${IF}.3" "${IF}.4"; do
+  for sub in "$WIFI_IF" "${WIFI_IF}.2" "${WIFI_IF}.3" "${WIFI_IF}.4"; do
     brctl delif br0 "$sub" 2>/dev/null
   done
-  for sub in "${IF}.2" "${IF}.3" "${IF}.4"; do
+  for sub in "${WIFI_IF}.2" "${WIFI_IF}.3" "${WIFI_IF}.4"; do
     ifconfig "$sub" down 2>/dev/null
   done
   killall wpa_supplicant 2>/dev/null
   sleep 1
-  ifconfig "$IF" down 2>/dev/null
-  wl -i "$IF" down 2>/dev/null
-  wl -i "$IF" ap 0 2>/dev/null
-  wl -i "$IF" infra 1 2>/dev/null
-  iw dev "$IF" set type managed 2>/dev/null
-  wl -i "$IF" up 2>/dev/null
-  ifconfig "$IF" up 2>/dev/null
-  /usr/sbin/wpa_supplicant -B -D nl80211 -i "$IF" -c "$VPN/uplink.conf" -f "$RUN/wpa.log" >/dev/null 2>&1
+  ifconfig "$WIFI_IF" down 2>/dev/null
+  wl -i "$WIFI_IF" down 2>/dev/null
+  wl -i "$WIFI_IF" ap 0 2>/dev/null
+  wl -i "$WIFI_IF" infra 1 2>/dev/null
+  iw dev "$WIFI_IF" set type managed 2>/dev/null
+  wl -i "$WIFI_IF" up 2>/dev/null
+  ifconfig "$WIFI_IF" up 2>/dev/null
+  /usr/sbin/wpa_supplicant -B -D nl80211 -i "$WIFI_IF" -c "$VPN/uplink.conf" -f "$RUN/wpa.log" >/dev/null 2>&1
   i=0
   while [ $i -lt 25 ]; do
-    if wpa_cli -i "$IF" status 2>/dev/null | grep -q '^wpa_state=COMPLETED'; then
-      log "$IF associated (COMPLETED)"
+    if wpa_cli -i "$WIFI_IF" status 2>/dev/null | grep -q '^wpa_state=COMPLETED'; then
+      log "$WIFI_IF associated (COMPLETED)"
       return 0
     fi
     i=$((i+1))
     sleep 1
   done
-  log "$IF did not reach COMPLETED within 25s"
+  log "$WIFI_IF did not reach COMPLETED within 25s"
   return 1
+}
+
+setup_eth4() {
+  killall wpa_supplicant 2>/dev/null
+  ifconfig "$WIFI_IF" 0.0.0.0 2>/dev/null
+  brctl delif br0 eth4 2>/dev/null
+  ifconfig eth4 0.0.0.0 up 2>/dev/null
+  i=0
+  while [ $i -lt 8 ]; do
+    [ "$(cat /sys/class/net/eth4/carrier 2>/dev/null)" = "1" ] && break
+    i=$((i+1))
+    sleep 1
+  done
+  log "eth4 prepared (carrier=$(cat /sys/class/net/eth4/carrier 2>/dev/null))"
+  return 0
 }
 
 run_dhcp() {
@@ -149,42 +175,49 @@ run_dhcp() {
     cp "$RUN/resolv.uplink" /var/tmp/resolv.conf
     killall -HUP dnsmasq 2>/dev/null || dnsmasq -C /var/tmp/dconf/dnsmasq.conf >/dev/null 2>&1 &
   fi
-  iptables -C INPUT -i "$IF" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null ||     iptables -I INPUT 1 -i "$IF" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null
+  iptables -C INPUT -i "$IF" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || \
+    iptables -I INPUT 1 -i "$IF" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null
+  iptables -t nat -C POSTROUTING -o "$IF" -j MASQUERADE 2>/dev/null || \
+    iptables -t nat -A POSTROUTING -o "$IF" -j MASQUERADE 2>/dev/null
+  [ -x "$VPN/vpn-ctl.sh" ] && "$VPN/vpn-ctl.sh" killswitch-apply >/dev/null 2>&1
   # Sync system clock via NTP so OpenVPN TLS certificate verification succeeds after boot
   if [ -x /usr/sbin/ntpclient ]; then
     /usr/sbin/ntpclient -c 1 -s -h time.cloudflare.com >/dev/null 2>&1 || \
       /usr/sbin/ntpclient -c 1 -s -h pool.ntp.org >/dev/null 2>&1 || \
       /usr/sbin/ntpclient -c 1 -s -h 162.159.200.1 >/dev/null 2>&1
   fi
-  log "DHCP lease on $IF: IP=$IP MASK=$MASK GW=$GW DNS=$DNS LEASE=$LEASE date=$(date '+%Y-%m-%d %H:%M:%S')"
+  log "DHCP lease on $IF ($MODE): IP=$IP MASK=$MASK GW=$GW DNS=$DNS LEASE=$LEASE date=$(date '+%Y-%m-%d %H:%M:%S')"
   return 0
 }
 
 case "$1" in
-  lan)
-    apply_lan
-    ;;
+  lan) apply_lan ;;
   start|restart)
     apply_lan
-    setup_sta && run_dhcp
+    if [ "$MODE" = "eth4" ]; then setup_eth4 && run_dhcp; else setup_sta && run_dhcp; fi
     ensure_ap
     ;;
   ensure)
     apply_lan
-    if ! wpa_cli -i "$IF" status 2>/dev/null | grep -q '^wpa_state=COMPLETED'; then
-      log "ensure: $IF not COMPLETED, reconnecting"
-      setup_sta && run_dhcp
-    elif [ -z "$(ip_of "$IF")" ]; then
-      log "ensure: $IF has no IP, running DHCP"
-      run_dhcp
-    elif ! route -n | grep -q '^0\.0\.0\.0'; then
-      log "ensure: missing default route, running DHCP"
-      run_dhcp
+    if [ "$MODE" = "eth4" ]; then
+      brctl delif br0 eth4 2>/dev/null
+      if [ -z "$(ip_of eth4)" ] || ! route -n | grep -q '^0\.0\.0\.0.*eth4$'; then
+        log "ensure: eth4 missing IP/route, running DHCP"
+        setup_eth4 && run_dhcp
+      fi
+    else
+      if ! wpa_cli -i "$WIFI_IF" status 2>/dev/null | grep -q '^wpa_state=COMPLETED'; then
+        log "ensure: $WIFI_IF not COMPLETED, reconnecting"
+        setup_sta && run_dhcp
+      elif [ -z "$(ip_of "$WIFI_IF")" ]; then
+        log "ensure: $WIFI_IF has no IP, running DHCP"
+        run_dhcp
+      elif ! route -n | grep -q '^0\.0\.0\.0'; then
+        log "ensure: missing default route, running DHCP"
+        run_dhcp
+      fi
     fi
     ensure_ap
     ;;
-  *)
-    echo "usage: $0 start|restart|ensure|lan"
-    exit 1
-    ;;
+  *) echo "usage: $0 start|restart|ensure|lan"; exit 1 ;;
 esac
